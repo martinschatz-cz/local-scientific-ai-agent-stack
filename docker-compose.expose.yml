@@ -1,0 +1,20 @@
+# Host-exposure override: publish Open Terminal and Ollama on the host.
+#
+# Neither service needs a published port in normal operation -- Open WebUI
+# reaches them over the `scientific` network. Use this when you want to debug
+# the terminal UI or use the `ollama` CLI from the host.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.expose.yml up -d
+#
+# Open Terminal is still protected by OPEN_TERMINAL_API_KEY (Bearer auth), but
+# prefer binding to loopback only, as below.
+
+services:
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"
+
+  open-terminal:
+    ports:
+      - "127.0.0.1:8000:8000"

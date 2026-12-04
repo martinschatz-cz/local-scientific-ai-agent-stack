@@ -1,0 +1,38 @@
+# Shared scientific Python environment for this stack.
+#
+# This single file is installed into BOTH images:
+#   * Dockerfile.terminal  -> ghcr.io/open-webui/open-terminal  (the agent)
+#   * Dockerfile.jupyter   -> quay.io/jupyter/scipy-notebook    (the human)
+#
+# Keeping one list is what guarantees that a notebook the agent writes and
+# executes in Open Terminal runs identically in JupyterLab. If you hit a
+# ModuleNotFoundError in either container, add the package here and rebuild:
+#
+#   docker compose up -d --build
+#
+# Names are plain PyPI distributions, unpinned by default so that CUDA /
+# platform wheels resolve correctly. Pin a version here if you need
+# reproducible builds.
+
+# --- Core numerics / data -------------------------------------------------
+numpy
+pandas
+scipy
+scikit-learn
+statsmodels
+
+# --- Visualisation --------------------------------------------------------
+matplotlib
+seaborn
+
+# --- Bioinformatics / cheminformatics ------------------------------------
+biopython
+rdkit
+scanpy
+anndata
+
+# --- Notebook authoring & execution --------------------------------------
+nbformat
+nbconvert
+jupytext
+papermill

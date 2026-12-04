@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+#
+# Agent execution environment: Open Terminal + the shared scientific stack.
+#
+# The upstream image runs the API server from a capability-bearing copy of the
+# *system* interpreter (/usr/local/bin/python3-ot), while interactive shells
+# use the plain system python3. Installing as root into the system site-packages
+# therefore makes the packages visible to both the server and the agent's shell.
+
+ARG BASE_IMAGE=ghcr.io/open-webui/open-terminal:latest
+FROM ${BASE_IMAGE}
+
+USER root
+
+COPY requirements-science.txt /tmp/requirements-science.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --no-cache-dir -r /tmp/requirements-science.txt \
+    && rm -f /tmp/requirements-science.txt
+
+# The agent writes all artefacts here; it is also the bind-mount target of
+# ./workspace in docker-compose.yml, so this only matters for `docker run`.
+RUN mkdir -p /home/user/workspace && chown -R user:user /home/user/workspace
+
+USER user
+WORKDIR /home/user

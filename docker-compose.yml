@@ -1,0 +1,165 @@
+# Local Scientific AI Agent Stack
+# Ollama + Open WebUI + Open Terminal + JupyterLab + K-Dense scientific-agent-skills
+#
+# Quick start:
+#   cp .env.example .env                  # then set the two secrets
+#   git clone https://github.com/K-Dense-AI/scientific-agent-skills.git
+#   mkdir -p workspace
+#   docker compose up -d --build
+#   docker exec -it ollama ollama pull qwen3:32b
+#
+# GPU users add the override file:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+
+name: local-scientific-ai-agent-stack
+
+services:
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      # Keep more than one model resident only if you have the VRAM for it.
+      OLLAMA_KEEP_ALIVE: "24h"
+    volumes:
+      - ollama_data:/root/.ollama
+    # Ollama stays private to the compose network by default. Use the
+    # docker-compose.expose.yml override to publish it on the host.
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - scientific
+    # The NVIDIA device reservation lives in docker-compose.gpu.yml so the
+    # default file also works on CPU-only machines.
+
+  open-webui:
+    image: ${OPEN_WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:main}
+    container_name: open-webui
+    restart: unless-stopped
+    ports:
+      - "${OPEN_WEBUI_PORT:-3000}:8080"
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-qwen3:32b}
+      ENABLE_OLLAMA_API: "True"
+      ENABLE_TOOL_SERVERS: "True"
+
+      # --- Register Open Terminal as a "machine" (agent shell + files) -----
+      # These variables only SEED the database on the very first start. After
+      # that, Open WebUI is the source of truth: change connections in
+      # Admin Panel -> Settings -> Integrations, not here.
+      MACHINE_CONNECTIONS: '[{"name":"Open Terminal","url":"http://open-terminal:8000","path":"/openapi.json","key":"${OPEN_TERMINAL_API_KEY:?set OPEN_TERMINAL_API_KEY in .env}","auth_type":"bearer","enabled":true,"server_type":"terminal"}]'
+
+      # --- Optional: Jupyter as the native code interpreter ----------------
+      # Off by default; the Open Terminal machine already executes code.
+      ENABLE_CODE_INTERPRETER: ${ENABLE_CODE_INTERPRETER:-False}
+      CODE_INTERPRETER_ENGINE: jupyter
+      CODE_INTERPRETER_JUPYTER_URL: http://jupyter:8888
+      CODE_INTERPRETER_JUPYTER_AUTH: token
+      CODE_INTERPRETER_JUPYTER_AUTH_TOKEN: ${JUPYTER_TOKEN:?set JUPYTER_TOKEN in .env}
+      CODE_INTERPRETER_JUPYTER_TIMEOUT: "120"
+
+      # Bigger context so long SKILL.md files are not truncated. Also set on
+      # the model profile in the UI (Advanced Params -> num_ctx).
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-32768}
+    volumes:
+      - open_webui_data:/app/backend/data
+    depends_on:
+      ollama:
+        condition: service_healthy
+      open-terminal:
+        condition: service_healthy
+      jupyter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --silent --fail http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - scientific
+
+  open-terminal:
+    build:
+      context: .
+      dockerfile: Dockerfile.terminal
+      args:
+        BASE_IMAGE: ${OPEN_TERMINAL_IMAGE:-ghcr.io/open-webui/open-terminal:latest}
+    image: local-scientific/open-terminal:latest
+    container_name: open-terminal
+    restart: unless-stopped
+    environment:
+      # Required: the server refuses to expose itself without an API key.
+      OPEN_TERMINAL_API_KEY: ${OPEN_TERMINAL_API_KEY:?set OPEN_TERMINAL_API_KEY in .env}
+      # This stack executes code through the shell, not through bundled
+      # coding-agent CLIs, so skip their discovery.
+      OPEN_TERMINAL_ENABLE_AGENTS: "False"
+      # Scientific packages come from requirements-science.txt at build time,
+      # not from runtime installs, so restarts keep them. build-essential lets
+      # the agent compile packages a skill may need.
+      OPEN_TERMINAL_PACKAGES: build-essential
+      # Outbound filtering is deliberately left unset (= full network access,
+      # which skills need for PyPI and public databases). To sandbox the agent,
+      # uncomment and list only the hosts it may reach. An empty string blocks
+      # all egress.
+      # OPEN_TERMINAL_ALLOWED_DOMAINS: pypi.org,files.pythonhosted.org
+    volumes:
+      # Shared with JupyterLab at /home/jovyan/work.
+      - ${WORKSPACE_DIR:-./workspace}:/home/user/workspace
+      # K-Dense SKILL.md protocols, read-only.
+      - ${SKILLS_DIR:-./scientific-agent-skills}:/home/user/scientific-agent-skills:ro
+    # Not published by default: only Open WebUI talks to it, over the compose
+    # network. Use the docker-compose.expose.yml override to debug it from the host.
+    healthcheck:
+      # /health is unauthenticated and returns {"status":"ok"}.
+      test: ["CMD-SHELL", "curl --silent --fail http://localhost:8000/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - scientific
+
+  jupyter:
+    build:
+      context: .
+      dockerfile: Dockerfile.jupyter
+      args:
+        BASE_IMAGE: ${JUPYTER_IMAGE:-quay.io/jupyter/scipy-notebook:latest}
+    image: local-scientific/jupyter:latest
+    container_name: jupyter
+    restart: unless-stopped
+    environment:
+      JUPYTER_TOKEN: ${JUPYTER_TOKEN:?set JUPYTER_TOKEN in .env}
+      DOCKER_STACKS_JUPYTER_CMD: lab
+    ports:
+      - "${JUPYTER_PORT:-8888}:8888"
+    volumes:
+      # Same directory the agent sees as /home/user/workspace.
+      - ${WORKSPACE_DIR:-./workspace}:/home/jovyan/work
+      - ${SKILLS_DIR:-./scientific-agent-skills}:/home/jovyan/scientific-agent-skills:ro
+    # The base image already ships a HEALTHCHECK (docker_healthcheck.py); it is
+    # restated here so `depends_on: service_healthy` is explicit about intent.
+    healthcheck:
+      test: ["CMD-SHELL", "/etc/jupyter/docker_healthcheck.py || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - scientific
+
+networks:
+  scientific:
+    name: scientific
+    driver: bridge
+
+volumes:
+  ollama_data:
+  open_webui_data:

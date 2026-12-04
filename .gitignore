@@ -1,0 +1,20 @@
+# Secrets -- never commit the real env file.
+.env
+*.env
+!.env.example
+
+# Shared workspace and cloned upstream skills repo.
+workspace/
+scientific-agent-skills/
+
+# Local test / tool caches.
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editor / OS noise.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

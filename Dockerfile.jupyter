@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+#
+# Interactive notebook environment.
+#
+# quay.io/jupyter/scipy-notebook already ships numpy, pandas, scipy,
+# scikit-learn, statsmodels, matplotlib, seaborn, nbformat and nbconvert.
+# Installing the same shared requirements file on top keeps this image byte for
+# byte as capable as Dockerfile.terminal, so any notebook the agent produces
+# executes here unchanged.
+
+ARG BASE_IMAGE=quay.io/jupyter/scipy-notebook:latest
+FROM ${BASE_IMAGE}
+
+COPY requirements-science.txt /tmp/requirements-science.txt
+RUN --mount=type=cache,target=/home/${NB_USER}/.cache/pip \
+    python -m pip install --no-cache-dir -r /tmp/requirements-science.txt \
+    && rm -f /tmp/requirements-science.txt \
+    && fix-permissions "${CONDA_DIR}" \
+    && fix-permissions "/home/${NB_USER}"
+
+# ./workspace is bind-mounted to /home/jovyan/work by docker-compose.yml.
+WORKDIR ${HOME}
